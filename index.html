@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Melt Machine VR Player</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#16120e">
 <style>
   :root { --bg: #120d0b; --ink: #f1e6da; --dust: #b9a493; --ember: #e2763a; }
   * { box-sizing: border-box; }
@@ -48,7 +50,7 @@
     </select>
     <label class="check"><input type="checkbox" id="swap"> Swap eyes</label>
   </div>
-  <p class="small">Player v13.21. The type is picked from the file name (Lucid Engine 180 files have "180" in the name; VR180 files have "VR180"). In VR: trigger = pause / play. Thumbstick right or left = skip 10 seconds; thumbstick up or down shows a seek bar (point at it and squeeze the trigger to jump, hold and slide to scrub). Meta button = leave.</p>
+  <p class="small">Player v13.22. The type is picked from the file name (Lucid Engine 180 files have "180" in the name; VR180 files have "VR180"). In VR: trigger = pause / play. Thumbstick right or left = skip 10 seconds; thumbstick up or down shows a seek bar (point at it and squeeze the trigger to jump, hold and slide to scrub). Meta button = leave.</p>
 </main>
 <video id="vid" playsinline preload="auto"></video>
 
@@ -350,6 +352,11 @@
     } catch (e) { say('Could not start VR: ' + (e && e.message ? e.message : e), true); }
   });
 })();
+</script>
+<script>
+// v13.22 (12-02): works offline. The first visit online saves the player inside the browser (sw.js); after that the bookmark
+// opens it with Wi-Fi off. Online, it quietly fetches any newer version for next time.
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>

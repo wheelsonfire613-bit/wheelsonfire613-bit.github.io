@@ -1,11 +1,13 @@
-// Melt Machine VR Player: keeps a copy of the player so it opens offline.
-const CACHE = 'mmplayer-v13.25';
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
-// Network first (so updates arrive when online), saved copy when offline.
-self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; })
-    .catch(() => caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('./index.html'))));
+// Melt Machine VR Player: offline copy. Cache first (opens with Wi-Fi off); when online, refresh the copy in the background.
+const CACHE = 'mm-player-v1';
+const FILES = ['./', './index.html', './manifest.webmanifest'];
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+self.addEventListener('fetch', (e) => {
+  const req = e.request; if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;   // videos (blob: / other places) are never touched
+  e.respondWith(caches.open(CACHE).then(async (c) => {
+    const hit = await c.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await c.match('./index.html') : null);
+    const fresh = fetch(req).then((r) => { if (r && r.ok) c.put(req, r.clone()); return r; }).catch(() => null);
+    return hit || (await fresh) || new Response('Offline and not saved yet: open the player once with Wi-Fi on.', { status: 503 });
+  }));
 });
