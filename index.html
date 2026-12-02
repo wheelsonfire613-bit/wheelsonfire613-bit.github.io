@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Melt Machine VR Player</title>
-<link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#120d0b">
-<link rel="icon" href="icon-192.png">
 <style>
   :root { --bg: #120d0b; --ink: #f1e6da; --dust: #b9a493; --ember: #e2763a; }
   * { box-sizing: border-box; }
@@ -51,7 +48,7 @@
     </select>
     <label class="check"><input type="checkbox" id="swap"> Swap eyes</label>
   </div>
-  <p class="small">Player v13.25 (installed app, 11-24). <span id="off"></span> The type is picked from the file name (Lucid Engine 180 files have "180" in the name; VR180 files have "VR180"). In VR: trigger = pause / play. Thumbstick right or left = skip 10 seconds. Meta button = leave.</p>
+  <p class="small">Player v13.21. The type is picked from the file name (Lucid Engine 180 files have "180" in the name; VR180 files have "VR180"). In VR: trigger = pause / play. Thumbstick right or left = skip 10 seconds; thumbstick up or down shows a seek bar (point at it and squeeze the trigger to jump, hold and slide to scrub). Meta button = leave.</p>
 </main>
 <video id="vid" playsinline preload="auto"></video>
 
@@ -63,6 +60,7 @@
   let fileURL = null, xrOK = false;
 
   // Can this browser do VR at all?
+  // v13.9 (web address): say plainly whether VR mode is allowed at this address, so a blocked host is obvious.
   const where = location.protocol === 'file:' ? 'a file on this device' : location.host;
   if (!window.isSecureContext) say('VR check: ✗ this address is not https, so the browser turns VR mode off. (' + where + ')', true);
   else if (!navigator.xr) say('VR check: ✗ this browser has no VR mode (WebXR). Open this page in the Meta Quest Browser.', true);
@@ -76,6 +74,8 @@
 
   $('file').addEventListener('change', async () => {
     const fs = [...$('file').files]; if (!fs.length) return;
+    // v13.5: a file is the look-around sound if it SAYS so inside (the Quest can rename downloads, e.g. "sound (1).webm",
+    // and then the old name test took the sound file for a video)
     const isSound = async (x) => /LUCID-GAZE 1 /.test(await x.slice(0, 8192).text().catch(() => ''));
     const kinds = await Promise.all(fs.map(isSound));
     const f = fs.find((x, i) => !kinds[i]) || null, sf = fs.find((x, i) => kinds[i]) || null;
@@ -85,28 +85,35 @@
     fileURL = URL.createObjectURL(f);
     vid.src = fileURL; vid.load();
     $('name').textContent = f.name;
+    // v13.5: a sound file picked earlier stays (it used to be dropped when the names didn't match, and the Quest renames files)
+    // v13.20: Lucid's new names end in a tag (the date and time in front could hold "180" or "360"), so the tag goes first
     if (/_360_TB\./i.test(f.name)) $('layout').value = 'tb';
     else if (/_180_FRONT\./i.test(f.name)) $('layout').value = 'tb180';
-    else if (/vr180|_180_LR\./i.test(f.name)) $('layout').value = 'vr180';
+    else if (/vr180|_180_LR\./i.test(f.name)) $('layout').value = 'vr180';   // standard VR180, eyes side by side
     else if (/_lr|side.?by.?side|sbs/i.test(f.name)) $('layout').value = 'sbs';
-    else if (/180/.test(f.name)) $('layout').value = 'tb180';
+    else if (/180/.test(f.name)) $('layout').value = 'tb180';   // Lucid Engine names its 180 files "... 180 3D goggles"
     else if (/360/.test(f.name)) $('layout').value = 'tb';
     say('Loading the video...');
     vid.onloadedmetadata = () => { say(`Ready: ${vid.videoWidth} x ${vid.videoHeight}, ${Math.round(vid.duration / 60)} min.`); have(); refresh(); };
     vid.onerror = () => { const e = vid.error; say('The browser could not open that video' + (e ? ` (code ${e.code}${e.message ? ': ' + e.message : ''})` : '') + '. Try a smaller video, like Eye test A, to check.', true); };
     have(); refresh();
   });
+  // v13.5: what's loaded, in plain sight before Enter VR
   function have() {
-    const vOK = !!fileURL, near = (a, b) => Math.abs(a - b) < 20;
+    const vOK = !!fileURL, near = (a, b) => Math.abs(a - b) < 20;   // the video can be a few seconds longer (Lucid's sting)
     let s = (vOK ? '✓ Video: ' + $('name').textContent : '✗ No video yet') + '\n' + (G.on ? '✓ Look-around sound: ' + G.name : '✗ No look-around sound file (the video’s own sound plays)');
     if (vOK && G.on && vid.duration > 0 && !near(vid.duration, G.T)) s += '\n⚠ The sound file is ' + Math.round(G.T) + ' s long but the video is ' + Math.round(vid.duration) + ' s. Is it the sound for a different video?';
     $('have').textContent = s;
   }
 
-  // ---------- look-around sound ----------
-  const G = { name: '', on: false, url: null, T: 0, au: [], ac: null, g: [], pan: [], wired: false, lines: false, lg: null };
+  // ---------- look-around sound (Lucid Engine VR, Build C, 11-15) ----------
+  // The sound file holds three stretches of the same length T, one after another: the music; then front screen (left ear)
+  // + left screen (right ear); then right screen + the screen above. Three players play the one file, each at its own
+  // stretch, kept in step with the video. Each screen is turned up as you face it and fades as you turn away, and leans
+  // a little toward the ear on its side.
+  const G = { name: '', on: false, url: null, T: 0, au: [], ac: null, g: [], pan: [], wired: false, lines: false, lg: null };   // v13.25: lines = the file has a 4th stretch (the front screen's lines alone), lg = its gain
   const D2R = Math.PI / 180, dir = (yaw, pit) => [Math.sin(yaw * D2R) * Math.cos(pit * D2R), Math.sin(pit * D2R), -Math.cos(yaw * D2R) * Math.cos(pit * D2R)];
-  let SCREENS = [dir(0, 0), dir(-100, 0), dir(100, 0), dir(0, 90)];
+  let SCREENS = [dir(0, 0), dir(-100, 0), dir(100, 0), dir(0, 90)];   // front, left, right, above (where Lucid Engine puts them). v13.2: newer sound files say where (SIDE=85 UP=60); older ones mean 100 and 90
   async function setSound(f) {
     for (const a of G.au) { a.pause(); a.removeAttribute('src'); a.load(); }
     if (G.url) URL.revokeObjectURL(G.url); G.on = false; G.url = null;
@@ -117,18 +124,18 @@
     G.T = Number(m[1]) / 48000; G.url = URL.createObjectURL(f); G.name = f.name; G.lines = /LINES=1/.test(head);
     if (!G.au.length) for (let k = 0; k < 4; k++) { const a = document.createElement('audio'); a.preload = 'auto'; G.au.push(a); }
     for (const a of G.au) { a.src = G.url; a.load(); }
-    G.on = true; vid.muted = true;
+    G.on = true; vid.muted = true;   // the video's own sound (front screen only) is replaced by the look-around sound
   }
-  function wireSound() {
+  function wireSound() {   // needs a tap (browsers only start sound after one): called from Enter VR
     if (!G.on) return;
     if (!G.ac) G.ac = new AudioContext();
     if (!G.wired) {
       const ac = G.ac, src = G.au.map(a => ac.createMediaElementSource(a));
-      src[0].connect(ac.destination);
+      src[0].connect(ac.destination);   // the music, as it is
       for (const k of [1, 2]) { const sp = ac.createChannelSplitter(2); src[k].connect(sp);
         for (const e of [0, 1]) { const g = ac.createGain(), p = ac.createStereoPanner(), mono = ac.createGain(); mono.channelCount = 1; mono.channelCountMode = 'explicit';
           sp.connect(mono, e); mono.connect(g); g.connect(p); p.connect(ac.destination); G.g.push(g); G.pan.push(p); } }
-      G.lg = ac.createGain(); G.lg.gain.value = 0; src[3].connect(G.lg); G.lg.connect(ac.destination);
+      G.lg = ac.createGain(); G.lg.gain.value = 0; src[3].connect(G.lg); G.lg.connect(ac.destination);   // v13.25: the front screen's lines alone (silent in older files' 4th player: it runs past the end)
       G.wired = true;
     }
     G.ac.resume();
@@ -140,38 +147,52 @@
       else { if (force || Math.abs(a.currentTime - want) > 0.06) a.currentTime = want; if (a.paused) a.play().catch(() => {}); }
       if (vid.paused && force) a.currentTime = want; }
   }
+  // fwd / right = where the head points and its right-hand side
   function aimSound(fwd, right) {
     if (!G.on || !G.wired) return; const t = G.ac.currentTime;
+    // v13.25 (Neil, 11-23): looking behind you or down at the giants = music + the front screen's lines, no screen sound.
+    // Eased in over the head turn (no hard switch). Front is -z, so facing behind = fwd[2] near 1; down = fwd[1] near -1.
     const ease = (x, a, b) => { const u = Math.max(0, Math.min(1, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
     const gz = G.lines ? Math.max(ease(fwd[2], 0.5, 0.85), ease(-fwd[1], 0.6, 0.9)) : 0;
     if (G.lg) G.lg.gain.setTargetAtTime(gz, t, 0.15);
     SCREENS.forEach((d, k) => { const c = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2], s = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
-      const g = 0.08 + 0.92 * Math.pow((1 + c) / 2, 2);
+      const g = 0.08 + 0.92 * Math.pow((1 + c) / 2, 2);   // facing it = full, side-on = about a quarter, behind you = faint
       G.g[k].gain.setTargetAtTime(g * (1 - gz), t, 0.15); G.pan[k].pan.setTargetAtTime(Math.max(-1, Math.min(1, 0.6 * s)), t, 0.06); });
   }
   for (const ev of ['play', 'pause', 'seeked', 'ended']) vid.addEventListener(ev, () => syncSound(true));
-  window.__mmp = { G, wireSound, syncSound, aimSound, vid };
-  have();
+  window.__mmp = { G, wireSound, syncSound, aimSound, vid };   // for test scripts
+  have();   // v13.5: start with the ✗ lines showing
   setInterval(() => syncSound(false), 250);
 
   // ---------- VR ----------
   const VS = `#version 300 es
   in vec2 p; out vec2 ndc; void main(){ ndc = p; gl_Position = vec4(p, 0.0, 1.0); }`;
+  // Every pixel looks out in some direction; turn that direction into a spot on the video.
   const FS = `#version 300 es
   precision highp float;
   in vec2 ndc; out vec4 o;
-  uniform mat4 uInvProj; uniform mat3 uRot; uniform sampler2D uTex; uniform vec4 uRect;
-  uniform vec2 uSpan;
+  uniform mat4 uInvProj; uniform mat3 uRot; uniform sampler2D uTex; uniform vec4 uRect; // x,y offset and w,h of this eye's part of the frame
+  uniform vec2 uSpan;   // 360: (1, 1). Lucid 180 front: (0.5, 0.5) = the frame covers 180 wide x 90 tall; outside it is black
+  uniform sampler2D uBar; uniform vec4 uBarPos; uniform vec4 uCur;   // v13.21 seek bar: (lon, lat, half width, half height) in radians; 0 width = hidden. uCur = two pointer spots (lon, lat; 9 = none)
+  vec3 barOver(vec3 c, float lon, float lat){
+    if (uBarPos.z <= 0.0) return c;
+    float dl = mod(lon - uBarPos.x + 3.1415927, 6.2831853) - 3.1415927, dy = lat - uBarPos.y;
+    if (abs(dl) < uBarPos.z && abs(dy) < uBarPos.w) { vec4 b = texture(uBar, vec2(0.5 + 0.5 * dl / uBarPos.z, 0.5 + 0.5 * dy / uBarPos.w)); c = mix(c, b.rgb, b.a); }
+    for (int k = 0; k < 2; k++) { vec2 q = k == 0 ? uCur.xy : uCur.zw; if (q.x > 8.0) continue;
+      float ex = mod(lon - q.x + 3.1415927, 6.2831853) - 3.1415927, ey = lat - q.y, r = length(vec2(ex * cos(lat), ey));
+      c = mix(c, vec3(1.0, 0.85, 0.3), (1.0 - smoothstep(0.012, 0.016, r)) * 0.95); }
+    return c;
+  }
   void main(){
     vec4 v = uInvProj * vec4(ndc, 1.0, 1.0);
     vec3 d = normalize(uRot * (v.xyz / v.w));
     float lon = atan(d.x, -d.z), lat = asin(clamp(d.y, -1.0, 1.0));
     vec2 uv = vec2(0.5 + lon / (6.2831853 * uSpan.x), 0.5 + lat / (3.1415927 * uSpan.y));
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
-    o = vec4(texture(uTex, uRect.xy + clamp(uv, 0.001, 0.999) * uRect.zw).rgb, 1.0);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { o = vec4(barOver(vec3(0.0), lon, lat), 1.0); return; }
+    o = vec4(barOver(texture(uTex, uRect.xy + clamp(uv, 0.001, 0.999) * uRect.zw).rgb, lon, lat), 1.0);
   }`;
 
-  let session = null, gl = null, prog, tex, ref, U = {}, needFrame = true, lastSkip = 0;
+  let session = null, gl = null, prog, tex, barTex, ref, U = {}, needFrame = true, lastSkip = 0;
 
   function initGL() {
     const c = document.createElement('canvas');
@@ -179,15 +200,19 @@
     if (!gl) throw new Error('No WebGL2');
     const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
     prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
-    for (const n of ['uInvProj', 'uRot', 'uTex', 'uRect', 'uSpan']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['uInvProj', 'uRot', 'uTex', 'uRect', 'uSpan', 'uBar', 'uBarPos', 'uCur']) U[n] = gl.getUniformLocation(prog, n);
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    barTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, barTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
+  // which part of the frame each eye sees (texture rows run bottom-up, so the top half is y 0.5..1)
   function rectFor(eye) {
     const L = $('layout').value; let left = eye !== 'right'; if ($('swap').checked) left = !left;
     if (L === 'tb' || L === 'tb180') return left ? [0, 0.5, 1, 0.5] : [0, 0, 1, 0.5];
@@ -195,7 +220,7 @@
     return [0, 0, 1, 1];
   }
 
-  function invert4(m) {
+  function invert4(m) {   // general 4x4 inverse (column-major)
     const a = m, r = new Float32Array(16);
     const b00 = a[0]*a[5]-a[1]*a[4], b01 = a[0]*a[6]-a[2]*a[4], b02 = a[0]*a[7]-a[3]*a[4], b03 = a[1]*a[6]-a[2]*a[5],
       b04 = a[1]*a[7]-a[3]*a[5], b05 = a[2]*a[7]-a[3]*a[6], b06 = a[8]*a[13]-a[9]*a[12], b07 = a[8]*a[14]-a[10]*a[12],
@@ -208,14 +233,72 @@
     return r;
   }
 
+
+  // ---------- v13.21: seek bar in VR ----------
+  // A bar floats low in front of you, drawn right in the picture (angles, like the video itself). It shows when you push the
+  // thumbstick up or down, left or right (skip), or press the trigger, and hides 4 s later (it stays while paused).
+  // Point a controller at it and squeeze the trigger: the video jumps there; hold and slide to scrub. Trigger anywhere else = pause / play.
+  const BAR = { on: false, until: 0, lon0: 0, lat: -0.5, hw: 0.62, hh: 0.062, W: 1000, H: 100, PAD: 90, last: 0, shown: '' };
+  const wrapA = (a) => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  const fmtT = (x) => { x = Math.max(0, x | 0); return ((x / 60) | 0) + ':' + String(x % 60).padStart(2, '0'); };
+  const dirLL = (x, y, z) => [Math.atan2(x, -z), Math.asin(Math.max(-1, Math.min(1, y)))];   // same angles the shader uses
+  function barHit(lon, lat) {   // -> fraction 0..1 along the track when the pointer is on (or near) the bar, else -1
+    const dl = wrapA(lon - BAR.lon0), dy = lat - BAR.lat;
+    if (Math.abs(dl) > BAR.hw * 1.05 || Math.abs(dy) > BAR.hh * 3) return -1;
+    const px = (0.5 + 0.5 * dl / BAR.hw) * BAR.W;
+    return Math.max(0, Math.min(1, (px - BAR.PAD) / (BAR.W - 2 * BAR.PAD)));
+  }
+  let headYaw = 0;
+  function showBar(t, yaw) { if (!BAR.on) { BAR.on = true; BAR.lon0 = yaw !== undefined ? yaw : headYaw; } BAR.until = t + 4000; }
+  const barVisible = (t) => BAR.on && (t < BAR.until || vid.paused || drag);
+  let barCanvas = null, drag = null, noToggle = false, lastDragSeek = 0, cur = [9, 9, 9, 9];
+  function paintBar() {
+    if (!barCanvas) { barCanvas = document.createElement('canvas'); barCanvas.width = BAR.W; barCanvas.height = BAR.H; }
+    const d = vid.duration || 0, p = d ? Math.max(0, Math.min(1, vid.currentTime / d)) : 0, key = (vid.currentTime | 0) + '/' + (d | 0) + '/' + Math.round(p * 500) + (vid.paused ? 'p' : '');
+    if (key === BAR.shown) return false; BAR.shown = key;
+    const c = barCanvas.getContext('2d'), W = BAR.W, H = BAR.H, x0 = BAR.PAD, x1 = W - BAR.PAD, ym = H / 2;
+    c.clearRect(0, 0, W, H);
+    c.fillStyle = 'rgba(12,12,18,0.80)'; c.beginPath(); c.roundRect(2, 6, W - 4, H - 12, 24); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.30)'; c.beginPath(); c.roundRect(x0, ym - 6, x1 - x0, 12, 6); c.fill();
+    c.fillStyle = '#ffb347'; c.beginPath(); c.roundRect(x0, ym - 6, Math.max(12, (x1 - x0) * p), 12, 6); c.fill();
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(x0 + (x1 - x0) * p, ym, 17, 0, 7); c.fill();
+    c.fillStyle = '#fff'; c.font = '600 30px sans-serif'; c.textBaseline = 'middle';
+    c.textAlign = 'left'; c.fillText(fmtT(vid.currentTime), 14, ym + 1); c.textAlign = 'right'; c.fillText(fmtT(d), W - 14, ym + 1);
+    return true;
+  }
+  function seekFrac(f, t) { if (!isFinite(vid.duration)) return; lastDragSeek = t; vid.currentTime = Math.max(0, Math.min(vid.duration - 0.5, f * vid.duration)); }
+  window.__mmpBar = { BAR, barHit, wrapA, dirLL, fmtT };   // for test scripts
+  window.__mmpBar.testDraw = (w, h, frac) => {   // test only: one flat frame with the bar on (no headset needed)
+    if (!gl) initGL(); gl.canvas.width = w; gl.canvas.height = h; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+    const px = new Uint8Array(64 * 32 * 4); for (let i = 0; i < 64 * 32; i++) { px[i * 4] = (i % 64) * 4; px[i * 4 + 1] = 80; px[i * 4 + 2] = 160; px[i * 4 + 3] = 255; }
+    gl.bindTexture(gl.TEXTURE_2D, tex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 64, 32, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    Object.defineProperty(vid, 'duration', { value: 225, configurable: true }); Object.defineProperty(vid, 'currentTime', { value: frac * 225, configurable: true, writable: true });
+    BAR.shown = ''; BAR.on = true; BAR.lon0 = 0; paintBar(); gl.bindTexture(gl.TEXTURE_2D, barTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, barCanvas);
+    gl.useProgram(prog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.uTex, 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, barTex); gl.uniform1i(U.uBar, 1); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform2f(U.uSpan, 1, 1); gl.uniform4f(U.uBarPos, 0, BAR.lat, BAR.hw, BAR.hh); gl.uniform4f(U.uCur, window.__curOff ? 9 : 0.12, BAR.lat + 0.005, 9, 9);
+    const f = 1 / Math.tan(0.75), A = w / h; gl.uniformMatrix4fv(U.uInvProj, false, invert4(new Float32Array([f / A, 0, 0, 0, 0, f, 0, 0, 0, 0, -1.002, -1, 0, 0, -0.2002, 0])));
+    const c = Math.cos(-0.35), s2 = Math.sin(-0.35);   // look down a little, toward the bar
+    gl.uniformMatrix3fv(U.uRot, false, new Float32Array([1, 0, 0, 0, c, s2, 0, -s2, c])); gl.uniform4fv(U.uRect, [0, 0, 1, 1]); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return 'link failed: ' + gl.getProgramInfoLog(prog);
+    return gl.canvas.toDataURL('image/png');
+  };
   function onFrame(t, frame) {
     session.requestAnimationFrame(onFrame);
     const pose = frame.getViewerPose(ref); if (!pose) return;
-    { const m = pose.transform.matrix; aimSound([-m[8], -m[9], -m[10]], [m[0], m[1], m[2]]); }
+    let yaw = 0; { const m = pose.transform.matrix; aimSound([-m[8], -m[9], -m[10]], [m[0], m[1], m[2]]); yaw = headYaw = dirLL(-m[8], -m[9], -m[10])[0]; }
+    // controllers: thumbstick left / right skips 10 s, up / down shows the bar; the pointer spots follow each controller
+    cur = [9, 9, 9, 9]; let ci = 0;
     for (const src of session.inputSources) {
+      if (src.targetRaySpace) { const rp = frame.getPose(src.targetRaySpace, ref); if (rp && ci < 2) { const m = rp.transform.matrix, ll = dirLL(-m[8], -m[9], -m[10]); cur[ci * 2] = ll[0]; cur[ci * 2 + 1] = ll[1]; ci++;
+        if (drag === src) { const f = barHit(ll[0], ll[1]); if (f >= 0 && t - lastDragSeek > 200) seekFrac(f, t); } } }
       const ax = src.gamepad && src.gamepad.axes; if (!ax || ax.length < 3) continue;
-      const x = ax[2]; if (Math.abs(x) > 0.8 && t - lastSkip > 600) { lastSkip = t; vid.currentTime = Math.max(0, Math.min(vid.duration - 0.5, vid.currentTime + (x > 0 ? 10 : -10))); }
+      const x = ax[2], y = ax.length > 3 ? ax[3] : 0;
+      if (Math.abs(y) > 0.7) showBar(t, yaw);
+      if (Math.abs(x) > 0.8 && t - lastSkip > 600) { lastSkip = t; showBar(t, yaw); vid.currentTime = Math.max(0, Math.min(vid.duration - 0.5, vid.currentTime + (x > 0 ? 10 : -10))); }
     }
+    const showing = barVisible(t); if (!showing) BAR.on = false;
+    if (showing && gl && barTex) { if (paintBar() || !BAR.up) { gl.bindTexture(gl.TEXTURE_2D, barTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, barCanvas); BAR.up = true; } }
     if (vid.readyState >= 2 && needFrame) {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
@@ -226,9 +309,11 @@
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     gl.useProgram(prog); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U.uTex, 0);
     if ($('layout').value === 'tb180') gl.uniform2f(U.uSpan, 0.5, 0.5); else if ($('layout').value === 'vr180') gl.uniform2f(U.uSpan, 0.5, 1); else gl.uniform2f(U.uSpan, 1, 1);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, barTex); gl.uniform1i(U.uBar, 1); gl.activeTexture(gl.TEXTURE0);
+    gl.uniform4f(U.uBarPos, BAR.lon0, BAR.lat, showing ? BAR.hw : 0, BAR.hh); gl.uniform4f(U.uCur, showing ? cur[0] : 9, cur[1], showing ? cur[2] : 9, cur[3]);
     for (const view of pose.views) {
       const vp = layer.getViewport(view); gl.viewport(vp.x, vp.y, vp.width, vp.height);
-      const m = view.transform.matrix;
+      const m = view.transform.matrix;   // head turn only (position ignored: the video is at infinity)
       gl.uniformMatrix4fv(U.uInvProj, false, invert4(view.projectionMatrix));
       gl.uniformMatrix3fv(U.uRot, false, new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]));
       gl.uniform4fv(U.uRect, rectFor(view.eye));
@@ -243,11 +328,21 @@
       wireSound(); aimSound([0, 0, -1], [1, 0, 0]);
       vid.play().catch(() => {});
       try { session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local'] }); }
-      catch (e1) { session = await navigator.xr.requestSession('immersive-vr'); }
+      catch (e1) { session = await navigator.xr.requestSession('immersive-vr'); }   // older browsers: plain request
       await gl.makeXRCompatible();
       session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
       try { ref = await session.requestReferenceSpace('local'); } catch (e2) { ref = await session.requestReferenceSpace('viewer'); }
-      session.addEventListener('select', () => { if (vid.paused) vid.play(); else vid.pause(); });
+      session.addEventListener('selectstart', (e) => {   // a squeeze that starts on the bar scrubs; anywhere else it is pause / play (on release)
+        drag = null; if (!BAR.on || !e.frame) return; const rp = e.frame.getPose(e.inputSource.targetRaySpace, ref); if (!rp) return;
+        const m = rp.transform.matrix, ll = dirLL(-m[8], -m[9], -m[10]), f = barHit(ll[0], ll[1]);
+        if (f >= 0 && barVisible(performance.now())) { drag = e.inputSource; seekFrac(f, performance.now()); }
+      });
+      session.addEventListener('selectend', (e) => { if (drag === e.inputSource) { drag = null; noToggle = true; BAR.until = performance.now() + 4000; } });
+      session.addEventListener('select', () => {
+        if (noToggle) { noToggle = false; return; }
+        if (vid.paused) vid.play(); else vid.pause();
+        showBar(performance.now(), undefined);
+      });
       session.addEventListener('end', () => { session = null; vid.pause(); say('Left VR. Press Enter VR to go back in.'); });
       needFrame = true; watchFrames();
       session.requestAnimationFrame(onFrame);
@@ -255,12 +350,6 @@
     } catch (e) { say('Could not start VR: ' + (e && e.message ? e.message : e), true); }
   });
 })();
-</script>
-<script>
-// Offline: save this page so the installed app opens with no internet
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
-  document.getElementById('off').textContent = 'Saved for offline ✓';
-}).catch(e => { document.getElementById('off').textContent = 'Offline save failed: ' + e.message; });
 </script>
 </body>
 </html>
